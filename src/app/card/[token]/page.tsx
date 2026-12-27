@@ -9,7 +9,8 @@ type Props = { params: Promise<{ token: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params;
-  return { title: `كارت الولاء · ${token.slice(0, 4)}…` };
+  const safeToken = decodeURIComponent(token || '').trim();
+  return { title: `كارت الولاء · ${safeToken.slice(0, 4)}…` };
 }
 
 function rewardDesc(kind: string, value: number) {
@@ -20,15 +21,27 @@ function rewardDesc(kind: string, value: number) {
 
 export default async function CardPage({ params }: Props) {
   const { token } = await params;
-  const code = decodeURIComponent(token || '').trim().toUpperCase();
-  if (code.length < 6) notFound();
+  const rawCode = decodeURIComponent(token || '').trim();
+  if (rawCode.length < 6) notFound();
 
   const sb = db();
-  const { data: customer } = await sb
+
+  // 1) مطابقة مباشرة أولاً
+  let { data: customer } = await sb
     .from('customers')
     .select('phone, name, card_token, points, lifetime_egp')
-    .eq('card_token', code)
+    .eq('card_token', rawCode)
     .maybeSingle();
+
+  // 2) لو مفيش نتيجة، جرب مطابقة غير حساسة لحالة الأحرف (UPPER / lower / case-insensitive)
+  if (!customer) {
+    const { data: fallbackCustomer } = await sb
+      .from('customers')
+      .select('phone, name, card_token, points, lifetime_egp')
+      .ilike('card_token', rawCode)
+      .maybeSingle();
+    customer = fallbackCustomer;
+  }
 
   if (!customer) notFound();
 

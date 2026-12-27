@@ -1,0 +1,62 @@
+import { NextResponse } from 'next/server';
+import { guard } from '@/lib/auth';
+import { db } from '@/lib/supabase';
+import { newCardToken } from '@/lib/api';
+import { normalizeEgyptPhone } from '@/lib/phone';
+
+const RECENT_DEFAULT = 5;
+const RECENT_MAX = 20;
+
+type CreateBody = {
+  name?: unknown;
+  phone?: unknown;
+};
+
+export async function GET(req: Request) {
+  const denied = await guard();
+  if (denied) return denied;
+
+  const url = new URL(req.url);
+  const recentRaw = Number(url.searchParams.get('recent') || RECENT_DEFAULT);
+  const recent = Math.min(RECENT_MAX, Math.max(1, Number.isFinite(recentRaw) ? recentRaw : RECENT_DEFAULT));
+
+  const { data, error } = await db()
+    .from('customers')
+    .select('phone, name, card_token, points, lifetime_egp, created_at, last_earn_at')
+    .order('created_at', { ascending: false })
+    .limit(recent);
+
+  if (error) return NextResponse.json({ error: 'تعذر تحميل العملاء' }, { status: 500 });
+  return NextResponse.json(data ?? []);
+}
+
+export async function POST(req: Request) {
+  const denied = await guard();
+  if (denied) return denied;
+
+  const body = (await req.json().catch(() => ({}))) as CreateBody;
+  const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+  const phone = normalizeEgyptPhone(typeof body.phone === 'string' ? body.phone : '');
+  if (name.length < 2) return NextResponse.json({ error: 'اكتب اسم العميل' }, { status: 400 });
+  if (!phone) return NextResponse.json({ error: 'رقم الموبايل غير صحيح' }, { status: 400 });
+
+  const { data, error } = await db()
+    .from('customers')
+    .insert({
+      name,
+      phone,
+      card_token: newCardToken(),
+      points: 0,
+      lifetime_egp: 0,
+    })
+    .select('phone, name, card_token, points, lifetime_egp')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      return NextResponse.json({ error: 'الرقم مسجل بالفعل' }, { status: 409 });
+    }
+    return NextResponse.json({ error: 'تعذر إنشاء الكارت' }, { status: 500 });
+  }
+  return NextResponse.json(data);
+}

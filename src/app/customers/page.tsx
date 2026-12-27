@@ -4,7 +4,7 @@ import { db } from '@/lib/supabase';
 import Nav from '@/components/Nav';
 import CustomersHub from '@/components/CustomersHub';
 import {
-  isRefillDueSoon,
+  addDaysAsIsoDate,
   REFILL_DUE_WINDOW_DAYS,
   type ChronicRefillRow,
 } from '@/lib/chronicRefills';
@@ -47,10 +47,13 @@ export default async function CustomersPage() {
   if (!(await isStaff())) redirect('/login');
 
   const sb = db();
+  const dueThresholdIso = addDaysAsIsoDate(REFILL_DUE_WINDOW_DAYS);
   const [customersRes, rewardsRes, templatesRes, refillsRes] = await Promise.all([
     sb
       .from('customers')
-      .select('phone, name, card_token, points, lifetime_egp, last_earn_at, created_at')
+      .select(
+        'phone, name, card_token, points, lifetime_egp, last_earn_at, created_at, whatsapp_opt_out',
+      )
       .order('created_at', { ascending: false })
       .limit(CUSTOMERS_PAGE_LIMIT),
     sb
@@ -68,6 +71,7 @@ export default async function CustomersPage() {
         'id, customer_phone, medicine_name, duration_days, next_refill_date, reminded, customers(name)',
       )
       .eq('reminded', false)
+      .lte('next_refill_date', dueThresholdIso)
       .order('next_refill_date', { ascending: true })
       .limit(REFILLS_FETCH_LIMIT),
   ]);
@@ -76,15 +80,14 @@ export default async function CustomersPage() {
     customersRes.error?.message ||
     rewardsRes.error?.message ||
     templatesRes.error?.message ||
+    refillsRes.error?.message ||
     '';
 
   const customers = (customersRes.data ?? []) as CampaignCustomer[];
   const rewards = (rewardsRes.data ?? []) as CampaignReward[];
   const templates = (templatesRes.data ?? []) as MessageTemplate[];
 
-  const refillRows = ((refillsRes.data ?? []) as RefillJoinRow[])
-    .map(mapRefillRow)
-    .filter((r) => isRefillDueSoon(r.next_refill_date, new Date(), REFILL_DUE_WINDOW_DAYS));
+  const refillRows = ((refillsRes.data ?? []) as RefillJoinRow[]).map(mapRefillRow);
 
   return (
     <>

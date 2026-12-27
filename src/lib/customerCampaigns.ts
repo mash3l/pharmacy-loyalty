@@ -24,6 +24,7 @@ export type CampaignCustomer = {
   lifetime_egp: number;
   last_earn_at: string | null;
   created_at: string;
+  whatsapp_opt_out?: boolean;
 };
 
 export type CampaignReward = {

@@ -35,16 +35,33 @@ const DEFAULT_BODY =
 const EMPTY_TEMPLATE_ID = 0;
 
 type ApiError = { error?: string };
+type SelectedMap = Record<string, true>;
+
+function isOptedOut(customer: CampaignCustomer): boolean {
+  return customer.whatsapp_opt_out === true;
+}
+
+function defaultSelected(list: CampaignCustomer[]): SelectedMap {
+  const next: SelectedMap = {};
+  for (const customer of list) {
+    if (!isOptedOut(customer)) next[customer.phone] = true;
+  }
+  return next;
+}
 
 export default function CustomersHub({
-  customers,
+  customers: initialCustomers,
   rewards,
   templates: initialTemplates,
   refills,
 }: Props) {
   // State
+  const [customers, setCustomers] = useState(initialCustomers);
   const [segment, setSegment] = useState<CampaignSegment>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedPhones, setSelectedPhones] = useState<SelectedMap>(() =>
+    defaultSelected(filterCustomersBySegment(initialCustomers, 'all', rewards, '')),
+  );
   const [templates, setTemplates] = useState<MessageTemplate[]>(initialTemplates);
   const [selectedTemplateId, setSelectedTemplateId] = useState<number>(
     initialTemplates[0]?.id ?? EMPTY_TEMPLATE_ID,
@@ -52,6 +69,7 @@ export default function CustomersHub({
   const [draftTitle, setDraftTitle] = useState(initialTemplates[0]?.title ?? 'رسالة عامة');
   const [draftBody, setDraftBody] = useState(initialTemplates[0]?.body ?? DEFAULT_BODY);
   const [isSavingTemplate, setIsSavingTemplate] = useState(false);
+  const [optOutBusyPhone, setOptOutBusyPhone] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [sentPhones, setSentPhones] = useState<Record<string, true>>({});
@@ -67,8 +85,14 @@ export default function CustomersHub({
     rewards,
     searchQuery,
   );
+  const selectedRecipients = filteredCustomers.filter((c) => selectedPhones[c.phone]);
+  const selectedCount = selectedRecipients.length;
+  const selectableInFilter = filteredCustomers.filter((c) => !isOptedOut(c));
+  const allSelectableChecked =
+    selectableInFilter.length > 0 &&
+    selectableInFilter.every((c) => Boolean(selectedPhones[c.phone]));
   const stats = computeHubStats(customers, rewards);
-  const previewCustomer = filteredCustomers[0] ?? null;
+  const previewCustomer = selectedRecipients[0] ?? filteredCustomers[0] ?? null;
   const previewMessage = previewCustomer
     ? renderTemplateMessage(draftBody, previewCustomer)
     : draftBody;
@@ -79,6 +103,45 @@ export default function CustomersHub({
   function clearFeedback() {
     setError('');
     setStatusMsg('');
+  }
+
+  function applyFilter(nextSegment: CampaignSegment, nextSearch: string) {
+    setSelectedPhones(
+      defaultSelected(filterCustomersBySegment(customers, nextSegment, rewards, nextSearch)),
+    );
+  }
+
+  function changeSegment(key: CampaignSegment) {
+    setSegment(key);
+    applyFilter(key, searchQuery);
+  }
+
+  function changeSearch(value: string) {
+    setSearchQuery(value);
+    applyFilter(segment, value);
+  }
+
+  function togglePhone(phone: string, checked: boolean) {
+    setSelectedPhones((prev) => {
+      const next = { ...prev };
+      if (checked) next[phone] = true;
+      else delete next[phone];
+      return next;
+    });
+  }
+
+  function toggleSelectAll(checked: boolean) {
+    setSelectedPhones((prev) => {
+      const next = { ...prev };
+      for (const customer of filteredCustomers) {
+        if (checked) {
+          if (!isOptedOut(customer)) next[customer.phone] = true;
+        } else {
+          delete next[customer.phone];
+        }
+      }
+      return next;
+    });
   }
 
   function insertVariable(token: string) {
@@ -106,7 +169,7 @@ export default function CustomersHub({
     setDraftTitle(found.title);
     setDraftBody(found.body);
     if (SEGMENTS.includes(found.segment as CampaignSegment)) {
-      setSegment(found.segment as CampaignSegment);
+      changeSegment(found.segment as CampaignSegment);
     }
   }
 
@@ -190,25 +253,68 @@ export default function CustomersHub({
     setBulkProgress('جارٍ الإيقاف…');
   }
 
+  async function toggleOptOut(customer: CampaignCustomer) {
+    clearFeedback();
+    const nextValue = !isOptedOut(customer);
+    setOptOutBusyPhone(customer.phone);
+    try {
+      const res = await fetch(
+        `/api/staff/customers/${encodeURIComponent(customer.phone)}/opt-out`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ whatsapp_opt_out: nextValue }),
+        },
+      );
+      const data = (await res.json()) as CampaignCustomer & ApiError;
+      if (!res.ok) {
+        setError(data.error ?? 'تعذر تحديث حالة الاستثناء');
+        return;
+      }
+      setCustomers((prev) =>
+        prev.map((row) =>
+          row.phone === customer.phone
+            ? { ...row, whatsapp_opt_out: data.whatsapp_opt_out === true }
+            : row,
+        ),
+      );
+      if (nextValue) {
+        setSelectedPhones((prev) => {
+          const next = { ...prev };
+          delete next[customer.phone];
+          return next;
+        });
+        setStatusMsg(`تم إيقاف الإرسال التلقائي لـ ${customer.name || customer.phone}.`);
+      } else {
+        setStatusMsg(`تم تفعيل الإرسال التلقائي لـ ${customer.name || customer.phone}.`);
+      }
+    } catch {
+      setError('تعذر الاتصال بالخادم');
+    } finally {
+      setOptOutBusyPhone(null);
+    }
+  }
+
   async function sendBulkQueue() {
     clearFeedback();
-    if (filteredCustomers.length === 0) {
-      setError('لا يوجد عملاء في الفلتر الحالي للإرسال');
+    if (selectedRecipients.length === 0) {
+      setError('حدّدي عملاء من القائمة أولاً قبل الإرسال الجماعي');
       return;
     }
 
     shouldStopBulkRef.current = false;
     setIsBulkSending(true);
-    const total = filteredCustomers.length;
+    const queue = selectedRecipients;
+    const total = queue.length;
     let sentCount = 0;
 
-    for (let i = 0; i < filteredCustomers.length; i += 1) {
+    for (let i = 0; i < queue.length; i += 1) {
       if (shouldStopBulkRef.current) {
         setStatusMsg(`تم الإيقاف بعد إرسال ${sentCount} من ${total}.`);
         break;
       }
 
-      const customer = filteredCustomers[i];
+      const customer = queue[i];
       const message = renderTemplateMessage(draftBody, customer);
       setBulkProgress(`جارٍ الإرسال ${i + 1} من ${total}…`);
 
@@ -232,7 +338,7 @@ export default function CustomersHub({
         break;
       }
 
-      const hasMore = i < filteredCustomers.length - 1;
+      const hasMore = i < queue.length - 1;
       if (hasMore && !shouldStopBulkRef.current) {
         await sleep(randomBulkSendDelayMs());
       }
@@ -259,8 +365,8 @@ export default function CustomersHub({
             تصدير CSV
           </button>
           {!isBulkSending ? (
-            <button type="button" onClick={sendBulkQueue}>
-              إرسال جماعي (طابور آمن)
+            <button type="button" onClick={sendBulkQueue} disabled={selectedCount === 0}>
+              إرسال جماعي ({selectedCount})
             </button>
           ) : (
             <button type="button" className="danger" onClick={stopBulkSend}>
@@ -301,7 +407,7 @@ export default function CustomersHub({
                 key={key}
                 type="button"
                 className={`segment-chip ${segment === key ? 'on' : ''}`}
-                onClick={() => setSegment(key)}
+                onClick={() => changeSegment(key)}
               >
                 {segmentLabel(key)}
               </button>
@@ -314,11 +420,13 @@ export default function CustomersHub({
               type="text"
               placeholder="اسم أو رقم موبايل"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => changeSearch(e.target.value)}
             />
           </div>
         </div>
-        <p className="muted">المعروض الآن: {filteredCustomers.length} عميل</p>
+        <p className="muted">
+          المعروض الآن: {filteredCustomers.length} عميل — المحدّدون للإرسال: {selectedCount}
+        </p>
       </section>
 
       <section className="panel campaign-panel">
@@ -424,6 +532,15 @@ export default function CustomersHub({
           <table>
             <thead>
               <tr>
+                <th className="col-check">
+                  <input
+                    type="checkbox"
+                    checked={allSelectableChecked}
+                    aria-label="تحديد الكل في الفلتر الحالي"
+                    onChange={(e) => toggleSelectAll(e.target.checked)}
+                    disabled={selectableInFilter.length === 0 || isBulkSending}
+                  />
+                </th>
                 <th>الاسم</th>
                 <th>الموبايل</th>
                 <th>النقاط</th>
@@ -436,9 +553,23 @@ export default function CustomersHub({
                 const message = renderTemplateMessage(draftBody, c);
                 const waUrl = buildWhatsAppUrl(c.phone, message);
                 const isSent = Boolean(sentPhones[c.phone]);
+                const optedOut = isOptedOut(c);
+                const isBusy = optOutBusyPhone === c.phone;
                 return (
                   <tr key={c.phone}>
-                    <td>{c.name ?? '—'}</td>
+                    <td className="col-check">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedPhones[c.phone])}
+                        aria-label={`تحديد ${c.name || c.phone} للحملة`}
+                        onChange={(e) => togglePhone(c.phone, e.target.checked)}
+                        disabled={isBulkSending}
+                      />
+                    </td>
+                    <td>
+                      {c.name ?? '—'}
+                      {optedOut ? <span className="tag">موقوف</span> : null}
+                    </td>
                     <td dir="ltr" style={{ textAlign: 'right' }}>
                       {c.phone}
                     </td>
@@ -474,6 +605,20 @@ export default function CustomersHub({
                             إرسال واتساب
                           </a>
                         )}
+                        <div className="opt-out-cell">
+                          <button
+                            type="button"
+                            className="ghost compact"
+                            disabled={isBusy || isBulkSending}
+                            onClick={() => toggleOptOut(c)}
+                          >
+                            {isBusy
+                              ? 'جارٍ…'
+                              : optedOut
+                                ? 'تفعيل التلقائي'
+                                : 'إيقاف التلقائي'}
+                          </button>
+                        </div>
                       </div>
                     </td>
                   </tr>

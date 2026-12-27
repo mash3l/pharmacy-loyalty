@@ -11,6 +11,7 @@ create table if not exists customers (
   points integer not null default 0 check (points >= 0),
   lifetime_egp numeric(12,2) not null default 0,
   whatsapp_consent boolean not null default false,
+  whatsapp_opt_out boolean not null default false,
   last_earn_at timestamptz,
   created_at timestamptz not null default now()
 );
@@ -18,6 +19,7 @@ create table if not exists customers (
 alter table customers add column if not exists card_token text;
 alter table customers add column if not exists lifetime_egp numeric(12,2) not null default 0;
 alter table customers add column if not exists whatsapp_consent boolean not null default false;
+alter table customers add column if not exists whatsapp_opt_out boolean not null default false;
 alter table customers add column if not exists last_earn_at timestamptz;
 
 do $$ begin

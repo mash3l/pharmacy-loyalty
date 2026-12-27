@@ -228,7 +228,14 @@ export default function Pos() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = (await res.json()) as {
+      error?: string;
+      points_earned?: number;
+      result?: { subtotal?: number };
+      customer?: CustomerInfo;
+      whatsapp_url?: string;
+      refillsWarning?: string;
+    };
     setSaving(false);
     if (!res.ok) {
       setError(data.error ?? 'تعذر حفظ الطلب');
@@ -239,6 +246,9 @@ export default function Pos() {
     setMsg(
       `تم حفظ وإضافة النقاط. ${egp(data.result?.subtotal ?? billAmount)} — +${earned} نقطة (الرصيد ${bal})`,
     );
+    if (data.refillsWarning) {
+      setError(data.refillsWarning);
+    }
     if (data.whatsapp_url) setWaUrl(data.whatsapp_url);
     setCustomer(
       data.customer

@@ -9,10 +9,10 @@ import {
 import { buildWhatsAppUrl } from '@/lib/customerCampaigns';
 
 type Props = {
-  refills: ChronicRefillRow[];
+  refills?: ChronicRefillRow[];
 };
 
-export default function ChronicRefillsPanel({ refills: initial }: Props) {
+export default function ChronicRefillsPanel({ refills: initial = [] }: Props) {
   // State
   const [rows, setRows] = useState(initial);
   const [busyId, setBusyId] = useState<number | null>(null);

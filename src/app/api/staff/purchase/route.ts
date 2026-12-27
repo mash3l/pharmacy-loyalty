@@ -110,6 +110,8 @@ export async function POST(req: Request) {
       customer = data;
     }
 
+    let chronicSaved = 0;
+    let refillsWarning: string | undefined;
     if (chronic.length > 0) {
       const rows = chronic.map((c) => ({
         customer_phone: customer.phone,
@@ -119,7 +121,12 @@ export async function POST(req: Request) {
         reminded: false,
       }));
       const { error: refillErr } = await sb.from('chronic_refills').insert(rows);
-      if (refillErr) throw new Error('تعذر حفظ متابعة العلاج المزمن');
+      if (refillErr) {
+        // Points already committed — return success so staff do not retry and double-credit.
+        refillsWarning = 'تم حفظ النقاط، لكن تعذّر حفظ متابعة العلاج المزمن';
+      } else {
+        chronicSaved = chronic.length;
+      }
     }
 
     const { data: rewards } = await sb
@@ -156,7 +163,8 @@ export async function POST(req: Request) {
         points_earned: pointsEarned,
         whatsapp_url,
         next_reward: next,
-        chronic_saved: chronic.length,
+        chronic_saved: chronicSaved,
+        ...(refillsWarning ? { refillsWarning } : {}),
       },
       201,
     );

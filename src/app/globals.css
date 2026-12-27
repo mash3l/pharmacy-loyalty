@@ -260,6 +260,10 @@ th { color: var(--muted); font-weight: 600; font-size: .9rem; }
   border: 1px solid var(--green); border-radius: var(--radius);
 }
 .sent-flag { margin: 0; font-size: .9rem; }
+.col-check { width: 2.25rem; text-align: center; vertical-align: middle; }
+.col-check input { width: auto; margin: 0; cursor: pointer; }
+.opt-out-cell { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+button.ghost.compact { padding: .3rem .55rem; font-size: .82rem; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms; animation-duration: 0.01ms; animation-iteration-count: 1; }

@@ -5,6 +5,9 @@ import { normalizeEgyptPhone } from '@/lib/phone';
 const WEBHOOK_MISSING_AR =
   'لتفعيل الإرسال الجماعي التلقائي، أضف رابط بوت الواتساب في WHATSAPP_WEBHOOK_URL داخل .env.local (أو استخدم زر تصدير الإكسيل).';
 
+/** Client queues one recipient at a time; reject bulk bursts that skip the safe delay. */
+const MAX_RECIPIENTS_PER_REQUEST = 1;
+
 type CampaignRecipient = {
   phone: string;
   message: string;
@@ -69,9 +72,26 @@ export async function POST(req: Request) {
   }
 
   const body = (await req.json().catch(() => ({}))) as SendBody;
+  if (Array.isArray(body.recipients) && body.recipients.length > MAX_RECIPIENTS_PER_REQUEST) {
+    return NextResponse.json(
+      {
+        error: `يُسمح بـ ${MAX_RECIPIENTS_PER_REQUEST} مستلم فقط لكل طلب. استخدمي الطابور الآمن من الواجهة.`,
+      },
+      { status: 400 },
+    );
+  }
+
   const recipients = readRecipients(body);
   if (!recipients || recipients.length === 0) {
     return NextResponse.json({ error: 'لا توجد رسائل صالحة للإرسال' }, { status: 400 });
+  }
+  if (recipients.length > MAX_RECIPIENTS_PER_REQUEST) {
+    return NextResponse.json(
+      {
+        error: `يُسمح بـ ${MAX_RECIPIENTS_PER_REQUEST} مستلم فقط لكل طلب. استخدمي الطابور الآمن من الواجهة.`,
+      },
+      { status: 400 },
+    );
   }
 
   let sent = 0;

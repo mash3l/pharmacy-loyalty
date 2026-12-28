@@ -79,7 +79,7 @@ assert.ok(msg.includes('60'));
 assert.ok(msg.includes('/card/ABCDE12345'));
 
 const csv = buildCustomersCsv(
-  customers.slice(0, 1),
+  [{ ...customers[0], pos_code: '1234567890123456' }],
   'مرحباً {الاسم}\nسطر ثاني',
   'http://x',
 );
@@ -87,6 +87,9 @@ assert.ok(csv.startsWith('\uFEFF'));
 assert.ok(csv.includes('sep=,'));
 assert.ok(csv.includes('سارة'));
 assert.ok(csv.includes(' | '));
+assert.ok(csv.includes('"=""201011111111"""'));
+assert.ok(csv.includes('"=""1234567890123456"""'));
+assert.ok(csv.includes('كود العميل'));
 assert.ok(!csv.split('\n').slice(2).join('\n').includes('\nمرحباً'));
 
 console.log('✔ اختبارات شرائح العملاء والحملات نجحت');

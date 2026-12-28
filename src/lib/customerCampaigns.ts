@@ -181,20 +181,35 @@ function csvEscape(value: string): string {
   return `"${safe}"`;
 }
 
+function excelTextCell(value: string): string {
+  return `="${value.replace(/"/g, '""')}"`;
+}
+
 export function buildCustomersCsv(
   customers: CampaignCustomer[],
   messageBody: string,
   baseUrl: string,
 ): string {
-  const header = ['الاسم', 'الموبايل', 'النقاط', 'إجمالي المشتريات', 'رابط الكارت', 'الرسالة'];
+  const header = [
+    'الاسم',
+    'الموبايل',
+    'كود العميل',
+    'النقاط',
+    'إجمالي المشتريات',
+    'رابط الكارت',
+    'الرسالة',
+  ];
   const rows = customers.map((c) => {
     const link = c.card_token
       ? `${baseUrl.replace(/\/+$/, '')}/card/${encodeURIComponent(c.card_token)}`
       : '';
     const message = renderTemplateMessage(messageBody, c, baseUrl);
+    const phone = normalizeEgyptPhone(c.phone) || c.phone;
+    const posCode = c.pos_code ?? '';
     return [
       c.name ?? '',
-      normalizeEgyptPhone(c.phone) || c.phone,
+      excelTextCell(phone),
+      /^\d{12,}$/.test(posCode) ? excelTextCell(posCode) : posCode,
       String(Number(c.points ?? 0)),
       Number(c.lifetime_egp ?? 0).toFixed(2),
       link,
@@ -220,7 +235,8 @@ export function sleep(ms: number): Promise<void> {
 }
 
 export function downloadCsvFile(filename: string, csvContent: string): void {
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
+  const content = csvContent.startsWith('\uFEFF') ? csvContent : `\uFEFF${csvContent}`;
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

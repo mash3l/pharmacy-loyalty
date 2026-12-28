@@ -36,6 +36,8 @@ const EMPTY_TEMPLATE_ID = 0;
 
 type ApiError = { error?: string };
 type SelectedMap = Record<string, true>;
+type CustomerDraft = { name: string; phone: string; pos_code: string };
+type UndoAdjustment = { phone: string; expectedPoints: number; actualDelta: number };
 
 function isOptedOut(customer: CampaignCustomer): boolean {
   return customer.whatsapp_opt_out === true;
@@ -75,6 +77,19 @@ export default function CustomersHub({
   const [sentPhones, setSentPhones] = useState<Record<string, true>>({});
   const [isBulkSending, setIsBulkSending] = useState(false);
   const [bulkProgress, setBulkProgress] = useState('');
+  const [customerDialog, setCustomerDialog] = useState<'create' | CampaignCustomer | null>(null);
+  const [customerDraft, setCustomerDraft] = useState<CustomerDraft>({
+    name: '',
+    phone: '',
+    pos_code: '',
+  });
+  const [customerBusy, setCustomerBusy] = useState(false);
+  const [adjustingCustomer, setAdjustingCustomer] = useState<CampaignCustomer | null>(null);
+  const [adjustmentDelta, setAdjustmentDelta] = useState('');
+  const [adjustmentReason, setAdjustmentReason] = useState('');
+  const [adjustmentBusy, setAdjustmentBusy] = useState(false);
+  const [undoAdjustment, setUndoAdjustment] = useState<UndoAdjustment | null>(null);
+  const [undoAdjustmentBusy, setUndoAdjustmentBusy] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const shouldStopBulkRef = useRef(false);
 
@@ -253,6 +268,141 @@ export default function CustomersHub({
     setBulkProgress('جارٍ الإيقاف…');
   }
 
+  function openCustomerDialog(customer?: CampaignCustomer) {
+    clearFeedback();
+    setCustomerDraft({
+      name: customer?.name ?? '',
+      phone: customer?.phone ?? '',
+      pos_code: customer?.pos_code ?? '',
+    });
+    setCustomerDialog(customer ?? 'create');
+  }
+
+  async function saveCustomer() {
+    clearFeedback();
+    setCustomerBusy(true);
+    const isCreate = customerDialog === 'create';
+    const phone = isCreate
+      ? customerDraft.phone
+      : (customerDialog as CampaignCustomer).phone;
+    try {
+      const res = await fetch(
+        isCreate
+          ? '/api/staff/customers'
+          : `/api/staff/customers/${encodeURIComponent(phone)}`,
+        {
+          method: isCreate ? 'POST' : 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: customerDraft.name,
+            ...(isCreate ? { phone: customerDraft.phone } : {}),
+            pos_code: customerDraft.pos_code,
+          }),
+        },
+      );
+      const data = (await res.json()) as CampaignCustomer & ApiError;
+      if (!res.ok) {
+        setError(data.error ?? 'تعذر حفظ بيانات العميل');
+        return;
+      }
+      setCustomers((prev) =>
+        isCreate
+          ? [data, ...prev.filter((row) => row.phone !== data.phone)]
+          : prev.map((row) => (row.phone === data.phone ? { ...row, ...data } : row)),
+      );
+      setCustomerDialog(null);
+      setStatusMsg(isCreate ? 'تمت إضافة العميل.' : 'تم تحديث بيانات العميل.');
+    } catch {
+      setError('تعذر الاتصال بالخادم');
+    } finally {
+      setCustomerBusy(false);
+    }
+  }
+
+  async function submitAdjustment() {
+    if (!adjustingCustomer) return;
+    clearFeedback();
+    const delta = Number(adjustmentDelta);
+    if (!Number.isSafeInteger(delta) || delta === 0) {
+      setError('أدخل عدداً صحيحاً موجباً للإضافة أو سالباً للخصم.');
+      return;
+    }
+    setAdjustmentBusy(true);
+    try {
+      const res = await fetch('/api/admin/points/adjust', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: adjustingCustomer.phone,
+          delta,
+          reason: adjustmentReason,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        points?: number;
+        actual_delta?: number;
+      };
+      if (!res.ok) {
+        setError(data.error ?? 'تعذر تصحيح الرصيد');
+        return;
+      }
+      const points = Number(data.points ?? 0);
+      const actualDelta = Number(data.actual_delta ?? 0);
+      setCustomers((prev) =>
+        prev.map((row) =>
+          row.phone === adjustingCustomer.phone ? { ...row, points } : row,
+        ),
+      );
+      setUndoAdjustment(
+        actualDelta === 0
+          ? null
+          : { phone: adjustingCustomer.phone, expectedPoints: points, actualDelta },
+      );
+      setAdjustingCustomer(null);
+      setAdjustmentDelta('');
+      setAdjustmentReason('');
+      setStatusMsg(`تم تصحيح الرصيد. الرصيد الحالي ${points} نقطة.`);
+    } catch {
+      setError('تعذر الاتصال بالخادم');
+    } finally {
+      setAdjustmentBusy(false);
+    }
+  }
+
+  async function undoAdjustmentNow() {
+    if (!undoAdjustment) return;
+    clearFeedback();
+    setUndoAdjustmentBusy(true);
+    try {
+      const res = await fetch('/api/admin/points/adjust', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: undoAdjustment.phone,
+          delta: -undoAdjustment.actualDelta,
+          expected_points: undoAdjustment.expectedPoints,
+          reason: 'التراجع عن آخر تصحيح للرصيد',
+        }),
+      });
+      const data = (await res.json()) as { error?: string; points?: number };
+      if (!res.ok) {
+        setError(data.error ?? 'تعذر التراجع عن العملية');
+        return;
+      }
+      const points = Number(data.points ?? 0);
+      setCustomers((prev) =>
+        prev.map((row) => (row.phone === undoAdjustment.phone ? { ...row, points } : row)),
+      );
+      setUndoAdjustment(null);
+      setStatusMsg(`تم التراجع عن العملية. الرصيد الحالي ${points} نقطة.`);
+    } catch {
+      setError('تعذر الاتصال بالخادم');
+    } finally {
+      setUndoAdjustmentBusy(false);
+    }
+  }
+
   async function toggleOptOut(customer: CampaignCustomer) {
     clearFeedback();
     const nextValue = !isOptedOut(customer);
@@ -361,11 +511,19 @@ export default function CustomersHub({
           <p className="muted">فلاتر ذكية، قوالب واتساب، وتصدير جاهز للحملة.</p>
         </div>
         <div className="hub-header-actions">
+          <button type="button" onClick={() => openCustomerDialog()} disabled={isBulkSending}>
+            إضافة عميل
+          </button>
           <button type="button" className="ghost" onClick={exportCsv} disabled={isBulkSending}>
             تصدير CSV
           </button>
           {!isBulkSending ? (
-            <button type="button" onClick={sendBulkQueue} disabled={selectedCount === 0}>
+            <button
+              type="button"
+              className="ghost"
+              onClick={sendBulkQueue}
+              disabled={selectedCount === 0}
+            >
               إرسال جماعي ({selectedCount})
             </button>
           ) : (
@@ -414,11 +572,11 @@ export default function CustomersHub({
             ))}
           </div>
           <div className="hub-search">
-            <label htmlFor="customer-search">بحث بالاسم أو الرقم</label>
+            <label htmlFor="customer-search">بحث بالاسم أو رقم الموبايل أو كود الكاشير</label>
             <input
               id="customer-search"
               type="text"
-              placeholder="اسم أو رقم موبايل"
+              placeholder="اسم أو رقم موبايل أو POS code"
               value={searchQuery}
               onChange={(e) => changeSearch(e.target.value)}
             />
@@ -522,7 +680,21 @@ export default function CustomersHub({
           {error}
         </p>
       )}
-      {statusMsg && <p className="ok">{statusMsg}</p>}
+      {statusMsg && (
+        <div className="customer-feedback">
+          <p className="ok">{statusMsg}</p>
+          {undoAdjustment && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={undoAdjustmentBusy}
+              onClick={undoAdjustmentNow}
+            >
+              {undoAdjustmentBusy ? 'جارٍ التراجع…' : 'تراجع عن آخر عملية (Undo)'}
+            </button>
+          )}
+        </div>
+      )}
 
       <section className="panel" style={{ overflowX: 'auto' }}>
         <h2>قائمة العملاء</h2>
@@ -543,6 +715,7 @@ export default function CustomersHub({
                 </th>
                 <th>الاسم</th>
                 <th>الموبايل</th>
+                <th>كود الكاشير</th>
                 <th>النقاط</th>
                 <th>إجمالي المشتريات</th>
                 <th>إجراءات</th>
@@ -573,10 +746,33 @@ export default function CustomersHub({
                     <td dir="ltr" style={{ textAlign: 'right' }}>
                       {c.phone}
                     </td>
+                    <td dir="ltr">{c.pos_code || '—'}</td>
                     <td>{Number(c.points ?? 0)}</td>
                     <td>{Number(c.lifetime_egp ?? 0).toFixed(2)} ج</td>
                     <td>
                       <div className="row-actions">
+                        <button
+                          type="button"
+                          className="ghost compact"
+                          disabled={isBulkSending}
+                          onClick={() => openCustomerDialog(c)}
+                        >
+                          تعديل
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost compact"
+                          disabled={isBulkSending}
+                          onClick={() => {
+                            clearFeedback();
+                            setUndoAdjustment(null);
+                            setAdjustingCustomer(c);
+                            setAdjustmentDelta('');
+                            setAdjustmentReason('');
+                          }}
+                        >
+                          تصحيح الرصيد
+                        </button>
                         {c.card_token ? (
                           <a
                             className="ghost action-link"
@@ -628,6 +824,126 @@ export default function CustomersHub({
           </table>
         )}
       </section>
+
+      {customerDialog && (
+        <div className="customer-modal-backdrop">
+          <section
+            className="customer-modal panel"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="customer-modal-title"
+          >
+            <h2 id="customer-modal-title">
+              {customerDialog === 'create' ? 'إضافة عميل' : 'تعديل بيانات العميل'}
+            </h2>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveCustomer();
+              }}
+            >
+              <label htmlFor="customer-name">اسم العميل</label>
+              <input
+                id="customer-name"
+                required
+                minLength={3}
+                maxLength={80}
+                pattern=".*\s+.*"
+                title="اكتب الاسم الأول واسم العائلة على الأقل"
+                value={customerDraft.name}
+                onChange={(event) =>
+                  setCustomerDraft((prev) => ({ ...prev, name: event.target.value }))
+                }
+              />
+              <label htmlFor="customer-phone">رقم الموبايل</label>
+              <input
+                id="customer-phone"
+                type="tel"
+                inputMode="tel"
+                required
+                dir="ltr"
+                maxLength={20}
+                value={customerDraft.phone}
+                readOnly={customerDialog !== 'create'}
+                onChange={(event) =>
+                  setCustomerDraft((prev) => ({ ...prev, phone: event.target.value }))
+                }
+              />
+              <p className="muted">رقم مصري مثل 01012345678 أو +201012345678.</p>
+              <label htmlFor="customer-pos-code">كود الكاشير (اختياري)</label>
+              <input
+                id="customer-pos-code"
+                maxLength={80}
+                dir="ltr"
+                value={customerDraft.pos_code}
+                onChange={(event) =>
+                  setCustomerDraft((prev) => ({ ...prev, pos_code: event.target.value }))
+                }
+              />
+              <div className="campaign-actions">
+                <button type="submit" disabled={customerBusy}>
+                  {customerBusy ? 'جارٍ الحفظ…' : 'حفظ'}
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={customerBusy}
+                  onClick={() => setCustomerDialog(null)}
+                >
+                  إلغاء
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {adjustingCustomer && (
+        <div className="customer-modal-backdrop">
+          <section
+            className="customer-modal panel"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="adjustment-modal-title"
+          >
+            <h2 id="adjustment-modal-title">تصحيح الرصيد</h2>
+            <p className="muted">
+              {adjustingCustomer.name || adjustingCustomer.phone} — الرصيد الحالي{' '}
+              {Number(adjustingCustomer.points ?? 0)} نقطة
+            </p>
+            <label htmlFor="adjustment-delta">عدد النقاط (+ إضافة، − خصم)</label>
+            <input
+              id="adjustment-delta"
+              type="number"
+              step="1"
+              value={adjustmentDelta}
+              onChange={(event) => setAdjustmentDelta(event.target.value)}
+              placeholder="مثال: 10 أو -5"
+            />
+            <label htmlFor="adjustment-reason">السبب</label>
+            <textarea
+              id="adjustment-reason"
+              rows={3}
+              maxLength={300}
+              value={adjustmentReason}
+              onChange={(event) => setAdjustmentReason(event.target.value)}
+            />
+            <div className="campaign-actions">
+              <button type="button" disabled={adjustmentBusy} onClick={submitAdjustment}>
+                {adjustmentBusy ? 'جارٍ الحفظ…' : 'حفظ التصحيح'}
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                disabled={adjustmentBusy}
+                onClick={() => setAdjustingCustomer(null)}
+              >
+                إلغاء
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

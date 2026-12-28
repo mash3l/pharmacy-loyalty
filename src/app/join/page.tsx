@@ -9,7 +9,6 @@ export const metadata: Metadata = {
 export default function JoinPage() {
   return (
     <main className="public-shell">
-      <div className="public-glow" aria-hidden />
       <section className="public-card join-hero">
         <p className="public-kicker">برنامج الولاء</p>
         <h1 className="public-brand">ولاء الصيدلية</h1>

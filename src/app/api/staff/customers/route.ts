@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { guard } from '@/lib/auth';
 import { db } from '@/lib/supabase';
 import { newCardToken } from '@/lib/api';
+import { isValidCustomerName, normalizeCustomerName } from '@/lib/customerValidation';
 import { normalizeEgyptPhone } from '@/lib/phone';
 
 const RECENT_DEFAULT = 5;
@@ -10,6 +11,7 @@ const RECENT_MAX = 20;
 type CreateBody = {
   name?: unknown;
   phone?: unknown;
+  pos_code?: unknown;
 };
 
 export async function GET(req: Request) {
@@ -22,7 +24,7 @@ export async function GET(req: Request) {
 
   const { data, error } = await db()
     .from('customers')
-    .select('phone, name, card_token, points, lifetime_egp, created_at, last_earn_at')
+    .select('phone, name, card_token, points, lifetime_egp, pos_code, created_at, last_earn_at')
     .order('created_at', { ascending: false })
     .limit(recent);
 
@@ -35,9 +37,17 @@ export async function POST(req: Request) {
   if (denied) return denied;
 
   const body = (await req.json().catch(() => ({}))) as CreateBody;
-  const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+  const name =
+    typeof body.name === 'string' ? normalizeCustomerName(body.name) : '';
   const phone = normalizeEgyptPhone(typeof body.phone === 'string' ? body.phone : '');
-  if (name.length < 2) return NextResponse.json({ error: 'اكتب اسم العميل' }, { status: 400 });
+  const posCode =
+    typeof body.pos_code === 'string' ? body.pos_code.trim().slice(0, 80) || null : null;
+  if (!isValidCustomerName(name)) {
+    return NextResponse.json(
+      { error: 'اكتب الاسم الأول واسم العائلة على الأقل.' },
+      { status: 400 },
+    );
+  }
   if (!phone) return NextResponse.json({ error: 'رقم الموبايل غير صحيح' }, { status: 400 });
 
   const { data, error } = await db()
@@ -48,8 +58,11 @@ export async function POST(req: Request) {
       card_token: newCardToken(),
       points: 0,
       lifetime_egp: 0,
+      pos_code: posCode,
     })
-    .select('phone, name, card_token, points, lifetime_egp')
+    .select(
+      'phone, name, card_token, points, lifetime_egp, pos_code, last_earn_at, created_at, whatsapp_opt_out',
+    )
     .single();
 
   if (error) {

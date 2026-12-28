@@ -54,10 +54,14 @@ export default async function CardPage({ params }: Props) {
   const list = rewards ?? [];
   const points = Number(customer.points ?? 0);
   const name = customer.name || 'عميلنا العزيز';
+  const readyReward = list.some((reward) => points >= Number(reward.points_cost));
+  const nextRewardGap = list
+    .map((reward) => Number(reward.points_cost) - points)
+    .filter((gap) => gap > 0)
+    .sort((a, b) => a - b)[0];
 
   return (
     <main className="public-shell">
-      <div className="public-glow" aria-hidden />
       <section className="public-card">
         <p className="public-kicker">كارت الولاء</p>
         <h1 className="public-brand">أهلاً {name}</h1>
@@ -71,6 +75,12 @@ export default async function CardPage({ params }: Props) {
         <PointsProgressChart points={points} rewards={list} />
 
         <h2 className="card-section-title">المكافآت المتاحة</h2>
+        {list.length > 0 &&
+          (readyReward ? (
+            <p className="progress-ready-badge">لديك مكافأة جاهزة للصرف!</p>
+          ) : nextRewardGap !== undefined ? (
+            <p className="muted">فاضلك {nextRewardGap} نقطة على أقرب مكافأة.</p>
+          ) : null)}
         {list.length === 0 ? (
           <p className="muted">لا توجد مكافآت مفعّلة حالياً.</p>
         ) : (
@@ -93,7 +103,7 @@ export default async function CardPage({ params }: Props) {
           </ul>
         )}
 
-        <p className="muted" style={{ marginTop: '1.25rem', textAlign: 'center' }}>
+        <p className="muted card-footer-note">
           اعرضي الكارت عند الصيدلية لصرف المكافأة أو إضافة نقاط.
         </p>
       </section>

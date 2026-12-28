@@ -20,6 +20,7 @@ export type CampaignCustomer = {
   phone: string;
   name: string | null;
   card_token: string | null;
+  pos_code?: string | null;
   points: number;
   lifetime_egp: number;
   last_earn_at: string | null;
@@ -110,9 +111,11 @@ function matchesSearch(customer: CampaignCustomer, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   const name = (customer.name || '').toLowerCase();
+  const posCode = (customer.pos_code || '').toLowerCase();
   const phoneDigits = customer.phone.replace(/\D/g, '');
   const queryDigits = q.replace(/\D/g, '');
   if (name.includes(q)) return true;
+  if (posCode.includes(q)) return true;
   if (queryDigits.length >= 3 && phoneDigits.includes(queryDigits)) return true;
   return false;
 }

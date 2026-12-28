@@ -47,12 +47,16 @@ export default function JoinForm() {
           id="join-name"
           type="text"
           autoComplete="name"
-          placeholder="اسمك كما تحبين"
+          placeholder="مثال: منى أحمد"
           value={name}
           onChange={(e) => setName(e.target.value)}
           required
-          minLength={2}
+          minLength={3}
+          maxLength={80}
+          pattern=".*\s+.*"
+          title="اكتبي الاسم الأول واسم العائلة على الأقل"
         />
+        <p className="muted">اكتبي اسمك الأول واسم العائلة على الأقل.</p>
       </div>
       <div>
         <label htmlFor="join-phone">رقم الموبايل</label>
@@ -62,11 +66,13 @@ export default function JoinForm() {
           inputMode="numeric"
           dir="ltr"
           autoComplete="tel"
-          placeholder="01xxxxxxxxx"
+          maxLength={20}
+          placeholder="01012345678"
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
           required
         />
+        <p className="muted">رقم موبايل مصري صالح، مثل 01012345678.</p>
       </div>
       {error && (
         <p className="err" role="alert">

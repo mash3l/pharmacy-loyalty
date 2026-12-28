@@ -8,7 +8,16 @@ export async function GET(req: Request) {
   if (denied) return denied;
 
   const q = (new URL(req.url).searchParams.get('q') || '').trim();
-  if (q.length < 3) return NextResponse.json([]);
+  if (!q) return NextResponse.json([]);
+
+  const { data: codeMatches, error: codeError } = await db()
+    .from('customers')
+    .select('phone, name, card_token, points, lifetime_egp, pos_code, created_at')
+    .ilike('pos_code', q.replace(/[\\%_]/g, '\\$&'))
+    .limit(10);
+
+  if (codeError) return NextResponse.json({ error: 'تعذر البحث' }, { status: 500 });
+  if (codeMatches?.length) return NextResponse.json(codeMatches);
 
   const normalized = normalizeEgyptPhone(q);
   const local = normalized ? egyptPhoneLocalForm(normalized) : '';
@@ -20,7 +29,7 @@ export async function GET(req: Request) {
   if (normalized) {
     filters.push(`phone.eq.${normalized}`);
     if (local) filters.push(`phone.eq.${local}`);
-  } else if (digits.length >= 4) {
+  } else if (/^\d+$/.test(q) && digits.length >= 4) {
     filters.push(`phone.ilike.%${digits}%`);
   }
 
@@ -28,7 +37,7 @@ export async function GET(req: Request) {
 
   const { data, error } = await db()
     .from('customers')
-    .select('phone, name, card_token, points, lifetime_egp, created_at')
+    .select('phone, name, card_token, points, lifetime_egp, pos_code, created_at')
     .or(filters.join(','))
     .limit(10);
 

@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import PointsProgressChart from '@/components/PointsProgressChart';
+import { isValidCustomerName } from '@/lib/customerValidation';
+import { normalizeEgyptPhone } from '@/lib/phone';
 
 type Line = { name: string; price: string; qty: string; is_medicine: boolean };
 type ChronicLine = { medicine_name: string; duration_days: string };
@@ -20,9 +22,11 @@ type CustomerInfo = {
   phone: string;
   points: number;
   card_token?: string | null;
+  pos_code?: string | null;
 };
 
 type RecentCustomer = CustomerInfo & { created_at?: string };
+type UndoPurchase = { phone: string; expectedPoints: number; pointsEarned: number };
 
 const emptyLine = (): Line => ({ name: '', price: '', qty: '1', is_medicine: false });
 const emptyChronic = (): ChronicLine => ({ medicine_name: '', duration_days: '30' });
@@ -37,6 +41,7 @@ function rewardDesc(r: Reward): string {
 export default function Pos() {
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
+  const [posCode, setPosCode] = useState('');
   const [amount, setAmount] = useState('');
   const [excludeMedicine, setExcludeMedicine] = useState(true);
   const [egpPerPoint, setEgpPerPoint] = useState(10);
@@ -45,6 +50,8 @@ export default function Pos() {
   const [itemsOpen, setItemsOpen] = useState(false);
   const [chronicOpen, setChronicOpen] = useState(false);
   const [customer, setCustomer] = useState<CustomerInfo | null>(null);
+  const [customerMatches, setCustomerMatches] = useState<CustomerInfo[]>([]);
+  const [isSearchingCustomer, setIsSearchingCustomer] = useState(false);
   const [isNew, setIsNew] = useState(false);
   const [recent, setRecent] = useState<RecentCustomer[]>([]);
   const [rewards, setRewards] = useState<Reward[]>([]);
@@ -53,6 +60,8 @@ export default function Pos() {
   const [waUrl, setWaUrl] = useState('');
   const [saving, setSaving] = useState(false);
   const [redeeming, setRedeeming] = useState<number | null>(null);
+  const [undoPurchase, setUndoPurchase] = useState<UndoPurchase | null>(null);
+  const [undoingPurchase, setUndoingPurchase] = useState(false);
 
   const items = useMemo(
     () =>
@@ -84,8 +93,12 @@ export default function Pos() {
   const pointsPreview =
     egpPerPoint > 0 ? Math.floor(eligiblePreview / egpPerPoint) : 0;
 
+  const customerPhone = customer?.phone ?? normalizeEgyptPhone(phone);
   const customerPoints = customer?.points ?? 0;
-  const canSave = Boolean(phone.trim()) && billAmount > 0 && (customer || name.trim().length >= 2);
+  const canSave =
+    Boolean(customerPhone) &&
+    billAmount > 0 &&
+    (customer || isValidCustomerName(name));
 
   // إعدادات + مكافآت + آخر عملاء
   useEffect(() => {
@@ -120,67 +133,87 @@ export default function Pos() {
     };
   }, []);
 
-  // بحث بالرقم
+  // Search by phone or cashier code.
   useEffect(() => {
+    const query = phone.trim();
     const digits = phone.replace(/\D/g, '');
-    if (digits.length < 8) {
-      if (!customer || customer.phone.replace(/\D/g, '') !== digits) {
-        setCustomer(null);
-        setIsNew(false);
-      }
+    const normalizedPhone = normalizeEgyptPhone(query);
+    const isCurrentCustomer =
+      customer?.phone === normalizedPhone ||
+      customer?.pos_code?.toLocaleLowerCase() === query.toLocaleLowerCase();
+    const canSearch = query.length >= 3 || digits.length >= 4;
+    if (isCurrentCustomer) {
+      setCustomerMatches([]);
+      setIsNew(false);
+      setIsSearchingCustomer(false);
       return;
     }
+
+    setCustomer(null);
+    setCustomerMatches([]);
+    setIsNew(false);
+    if (!canSearch) {
+      setIsSearchingCustomer(false);
+      return;
+    }
+
     const ctl = new AbortController();
+    setIsSearchingCustomer(true);
     const t = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/staff/lookup?q=${encodeURIComponent(phone)}`, {
+        const res = await fetch(`/api/staff/lookup?q=${encodeURIComponent(query)}`, {
           signal: ctl.signal,
         });
-        const data = await res.json();
-        if (!res.ok || !Array.isArray(data) || data.length === 0) {
-          setCustomer(null);
-          setIsNew(true);
+        const matches = (await res.json()) as CustomerInfo[];
+        if (ctl.signal.aborted) return;
+        if (!res.ok || !Array.isArray(matches)) {
+          setError('تعذر البحث عن العميل');
           return;
         }
-        const match =
-          data.find(
-            (c: CustomerInfo) =>
-              c.phone === digits || c.phone.endsWith(digits.slice(-9)),
-          ) ?? data[0];
-        setCustomer({
-          name: match.name,
-          phone: match.phone,
-          points: Number(match.points ?? 0),
-          card_token: match.card_token,
-        });
-        setIsNew(false);
-        if (match.name) setName(match.name);
-        if (match.phone) setPhone(match.phone);
+        const match = normalizedPhone
+          ? matches.find((entry) => entry.phone === normalizedPhone)
+          : matches.length === 1
+            ? matches[0]
+            : null;
+        setCustomerMatches(matches);
+        setIsNew(!match && Boolean(normalizedPhone));
+        if (match) {
+          setCustomer({ ...match, points: Number(match.points ?? 0) });
+          setName(match.name || '');
+          setPosCode(match.pos_code || '');
+          setIsNew(false);
+          setError('');
+        }
       } catch (err: unknown) {
         const isAbort = err instanceof DOMException && err.name === 'AbortError';
         if (!isAbort) {
-          setCustomer(null);
-          setIsNew(true);
+          setError('تعذر الاتصال بالخادم أثناء البحث');
         }
+      } finally {
+        if (!ctl.signal.aborted) setIsSearchingCustomer(false);
       }
     }, 280);
     return () => {
       clearTimeout(t);
       ctl.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- البحث يتبع رقم الموبايل فقط
-  }, [phone]);
+  }, [customer, phone]);
+
+  function selectCustomer(match: CustomerInfo) {
+    setCustomer({
+      ...match,
+      points: Number(match.points ?? 0),
+    });
+    setCustomerMatches([]);
+    setName(match.name || '');
+    setPosCode(match.pos_code || '');
+    setIsNew(false);
+    setError('');
+  }
 
   function pickRecent(c: RecentCustomer) {
     setPhone(c.phone);
-    setName(c.name || '');
-    setCustomer({
-      name: c.name,
-      phone: c.phone,
-      points: Number(c.points ?? 0),
-      card_token: c.card_token,
-    });
-    setIsNew(false);
+    selectCustomer(c);
     setError('');
     setMsg('');
     setWaUrl('');
@@ -215,8 +248,9 @@ export default function Pos() {
     setMsg('');
     setWaUrl('');
     const payload: Record<string, unknown> = {
-      phone,
+      phone: customerPhone,
       name,
+      pos_code: posCode,
       exclude_medicine: excludeMedicine,
     };
     if (items.length > 0) payload.items = items;
@@ -243,6 +277,15 @@ export default function Pos() {
     }
     const earned = data.points_earned ?? 0;
     const bal = data.customer?.points ?? 0;
+    if (earned > 0 && data.customer) {
+      setUndoPurchase({
+        phone: data.customer.phone,
+        expectedPoints: bal,
+        pointsEarned: earned,
+      });
+    } else {
+      setUndoPurchase(null);
+    }
     setMsg(
       `تم حفظ وإضافة النقاط. ${egp(data.result?.subtotal ?? billAmount)} — +${earned} نقطة (الرصيد ${bal})`,
     );
@@ -257,6 +300,7 @@ export default function Pos() {
             phone: data.customer.phone,
             points: Number(data.customer.points ?? 0),
             card_token: data.customer.card_token,
+            pos_code: data.customer.pos_code,
           }
         : null,
     );
@@ -268,8 +312,42 @@ export default function Pos() {
     await refreshRecent();
   }
 
+  async function undoLatestPurchase() {
+    if (!undoPurchase) return;
+    setUndoingPurchase(true);
+    setError('');
+    try {
+      const res = await fetch('/api/admin/points/adjust', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: undoPurchase.phone,
+          delta: -undoPurchase.pointsEarned,
+          expected_points: undoPurchase.expectedPoints,
+          reason: 'التراجع عن إضافة نقاط عملية البيع',
+        }),
+      });
+      const data = (await res.json()) as { error?: string; points?: number };
+      if (!res.ok) {
+        setError(data.error ?? 'تعذر التراجع عن العملية');
+        return;
+      }
+      const points = Number(data.points ?? 0);
+      setCustomer((current) =>
+        current?.phone === undoPurchase.phone ? { ...current, points } : current,
+      );
+      setUndoPurchase(null);
+      setMsg(`تم التراجع عن إضافة النقاط. الرصيد الحالي ${points} نقطة.`);
+      await refreshRecent();
+    } catch {
+      setError('تعذر الاتصال بالخادم');
+    } finally {
+      setUndoingPurchase(false);
+    }
+  }
+
   async function redeem(reward: Reward) {
-    if (!customer?.phone && !phone) {
+    if (!customerPhone) {
       setError('اختر العميل أولاً');
       return;
     }
@@ -280,7 +358,7 @@ export default function Pos() {
     const res = await fetch('/api/staff/redeem', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: customer?.phone || phone, reward_id: reward.id }),
+      body: JSON.stringify({ phone: customerPhone, reward_id: reward.id }),
     });
     const data = await res.json();
     setRedeeming(null);
@@ -290,13 +368,17 @@ export default function Pos() {
     }
     const pts = Number(data.points ?? data.customer?.points ?? 0);
     setCustomer((c) => (c ? { ...c, points: pts } : c));
+    setUndoPurchase(null);
     setMsg(`تم صرف «${reward.name_ar}». الرصيد المتبقي ${pts} نقطة.`);
     if (data.whatsapp_url) setWaUrl(data.whatsapp_url);
   }
 
   return (
     <div className="pos">
-      <h1>نقطة البيع</h1>
+      <header className="pos-header">
+        <h1>نقطة البيع</h1>
+        <p className="muted">ابحث بالهاتف أو كود العميل، ثم سجّل المشتريات والنقاط.</p>
+      </header>
 
       {recent.length > 0 && (
         <section className="panel recent-strip" aria-label="آخر العملاء المسجلين">
@@ -311,6 +393,7 @@ export default function Pos() {
               >
                 <strong>{c.name || 'بدون اسم'}</strong>
                 <span dir="ltr">{c.phone}</span>
+                {c.pos_code && <em dir="ltr">{c.pos_code}</em>}
                 <em>{c.points ?? 0} نقطة</em>
               </button>
             ))}
@@ -324,41 +407,100 @@ export default function Pos() {
             <h2>العميل</h2>
             <div className="row">
               <div>
-                <label htmlFor="phone">رقم الموبايل</label>
+                <label htmlFor="phone">رقم الموبايل أو كود العميل</label>
                 <input
                   id="phone"
-                  type="tel"
-                  inputMode="numeric"
+                  type="text"
                   dir="ltr"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="01xxxxxxxxx"
+                  autoComplete="off"
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    setCustomer(null);
+                    setCustomerMatches([]);
+                    setIsNew(false);
+                    setName('');
+                    setPosCode('');
+                    setError('');
+                  }}
+                  placeholder="01012345678"
                 />
+                <p className="muted">اكتب الرقم أو كود الكاشير للبحث عن عميل مسجل.</p>
               </div>
-              {(isNew || (!customer && phone.length >= 8)) && (
-                <div>
-                  <label htmlFor="cname">اسم العميل الجديد</label>
-                  <input
-                    id="cname"
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </div>
+              {isNew && (
+                <>
+                  <div>
+                    <label htmlFor="cname">اسم العميل — كلمتان على الأقل</label>
+                    <input
+                      id="cname"
+                      type="text"
+                      required
+                      minLength={3}
+                      maxLength={80}
+                      pattern=".*\s+.*"
+                      title="اكتب الاسم الأول واسم العائلة على الأقل"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </div>
+                  <p className="muted">اكتب الاسم الأول واسم العائلة على الأقل.</p>
+                  <div>
+                    <label htmlFor="pos-code">كود الكاشير (اختياري)</label>
+                    <input
+                      id="pos-code"
+                      type="text"
+                      dir="ltr"
+                      autoComplete="off"
+                      value={posCode}
+                      onChange={(e) => setPosCode(e.target.value)}
+                    />
+                  </div>
+                </>
               )}
             </div>
 
+            {isSearchingCustomer && <p className="muted">جارٍ البحث عن العميل…</p>}
+            {!isSearchingCustomer && customerMatches.length > 1 && !customer && (
+              <div className="customer-match-list" aria-label="نتائج البحث عن العملاء">
+                <p className="muted">اختار العميل المطابق للكود:</p>
+                {customerMatches.map((match) => (
+                  <button
+                    key={match.phone}
+                    type="button"
+                    className="recent-chip"
+                    onClick={() => selectCustomer(match)}
+                  >
+                    <strong>{match.name || 'بدون اسم'}</strong>
+                    <span dir="ltr">{match.phone}</span>
+                    {match.pos_code && <em dir="ltr">{match.pos_code}</em>}
+                  </button>
+                ))}
+              </div>
+            )}
             {customer && (
               <>
                 <p className="ok" style={{ marginBottom: '.6rem' }}>
                   {customer.name ?? 'عميل'} — رصيد <strong>{customerPoints}</strong> نقطة
+                  {customer.pos_code && (
+                    <> — كود <strong dir="ltr">{customer.pos_code}</strong></>
+                  )}
                 </p>
                 <PointsProgressChart points={customerPoints} rewards={rewards} compact />
               </>
             )}
-            {isNew && phone.length >= 8 && !customer && (
+            {isNew && !customer && (
               <p className="muted">عميل جديد — هيتسجل مع حفظ النقاط.</p>
             )}
+            {!isSearchingCustomer &&
+              phone.trim().length >= 3 &&
+              !customer &&
+              !isNew &&
+              customerMatches.length === 0 &&
+              !error && (
+                <p className="muted">
+                  لم يتم العثور على عميل. لتسجيل عميل جديد، أدخل رقم موبايل مصرياً صالحاً.
+                </p>
+              )}
           </section>
 
           <section className="panel">
@@ -556,6 +698,16 @@ export default function Pos() {
               </p>
             )}
             {msg && <p className="ok">{msg}</p>}
+            {undoPurchase && (
+              <button
+                type="button"
+                className="ghost"
+                onClick={undoLatestPurchase}
+                disabled={undoingPurchase}
+              >
+                {undoingPurchase ? 'جارٍ التراجع…' : 'تراجع عن آخر عملية (Undo)'}
+              </button>
+            )}
             {waUrl && (
               <p>
                 <a className="wa-btn" href={waUrl} target="_blank" rel="noreferrer">

@@ -52,7 +52,7 @@ export default async function CustomersPage() {
     sb
       .from('customers')
       .select(
-        'phone, name, card_token, points, lifetime_egp, last_earn_at, created_at, whatsapp_opt_out',
+        'phone, name, card_token, points, lifetime_egp, pos_code, last_earn_at, created_at, whatsapp_opt_out',
       )
       .order('created_at', { ascending: false })
       .limit(CUSTOMERS_PAGE_LIMIT),

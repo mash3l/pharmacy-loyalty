@@ -20,6 +20,7 @@ export type CustomerRow = {
   phone: string;
   name: string | null;
   card_token: string | null;
+  pos_code?: string | null;
   points: number;
   lifetime_egp: number;
   whatsapp_consent?: boolean;
@@ -42,7 +43,9 @@ export async function findCustomer(phone: string | null): Promise<CustomerRow | 
 
   const { data, error } = await db()
     .from('customers')
-    .select('phone, name, card_token, points, lifetime_egp, whatsapp_consent, last_earn_at, created_at')
+    .select(
+      'phone, name, card_token, points, lifetime_egp, pos_code, whatsapp_consent, last_earn_at, created_at',
+    )
     .or(`phone.eq.${intl},phone.eq.${local}`)
     .limit(1)
     .maybeSingle();
@@ -76,5 +79,5 @@ export function cleanItems(raw: unknown) {
 }
 
 export function newCardToken() {
-  return randomBytes(5).toString('hex').toUpperCase();
+  return randomBytes(16).toString('hex');
 }

@@ -22,6 +22,7 @@ const customers: CampaignCustomer[] = [
     phone: '201011111111',
     name: 'سارة',
     card_token: 'ABCDE12345',
+    pos_code: 'PHARM-001',
     points: 60,
     lifetime_egp: 200,
     last_earn_at: '2026-05-20T12:00:00.000Z',
@@ -52,6 +53,8 @@ assert.equal(filterCustomersBySegment(customers, 'ready', rewards, '', now).leng
 assert.equal(filterCustomersBySegment(customers, 'almost', rewards, '', now).length, 1);
 assert.equal(filterCustomersBySegment(customers, 'sleeping', rewards, '', now).length, 1);
 assert.equal(filterCustomersBySegment(customers, 'vip', rewards, '', now).length, 1);
+assert.equal(filterCustomersBySegment(customers, 'all', rewards, '1111', now)[0].name, 'سارة');
+assert.equal(filterCustomersBySegment(customers, 'all', rewards, 'pharm-001', now)[0].name, 'سارة');
 
 const msg = renderTemplateMessage('مرحباً {الاسم} — {النقاط} — {الرابط}', customers[0], 'http://x');
 assert.ok(msg.includes('سارة'));

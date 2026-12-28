@@ -8,6 +8,7 @@ import {
   newCardToken,
 } from '@/lib/api';
 import { addDaysAsIsoDate, parseChronicRefills } from '@/lib/chronicRefills';
+import { isValidCustomerName, normalizeCustomerName } from '@/lib/customerValidation';
 import { normalizeEgyptPhone } from '@/lib/phone';
 import { db } from '@/lib/supabase';
 import {
@@ -20,6 +21,7 @@ import {
 type PurchaseBody = {
   phone?: unknown;
   name?: unknown;
+  pos_code?: unknown;
   amount?: unknown;
   items?: unknown;
   chronic?: unknown;
@@ -72,19 +74,26 @@ export async function POST(req: Request) {
     const sb = db();
 
     if (!customer) {
-      const nm = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
-      if (nm.length < 2) return json({ error: 'اكتب اسم العميل الجديد' }, 400);
+      const nm = typeof body.name === 'string' ? normalizeCustomerName(body.name) : '';
+      if (!isValidCustomerName(nm)) {
+        return json({ error: 'اكتب الاسم الأول واسم العائلة على الأقل.' }, 400);
+      }
+      const posCode =
+        typeof body.pos_code === 'string'
+          ? body.pos_code.trim().slice(0, 80) || null
+          : null;
       const { data, error } = await sb
         .from('customers')
         .insert({
           phone,
           name: nm,
+          pos_code: posCode,
           card_token: newCardToken(),
           points: pointsEarned,
           lifetime_egp: amount,
           last_earn_at: new Date().toISOString(),
         })
-        .select('phone, name, card_token, points, lifetime_egp')
+        .select('phone, name, card_token, points, lifetime_egp, pos_code')
         .single();
       if (error) throw new Error('تعذر حفظ العميل');
       customer = data;
@@ -103,7 +112,7 @@ export async function POST(req: Request) {
         .update(patch)
         .eq('phone', customer.phone)
         .eq('points', prevPoints)
-        .select('phone, name, card_token, points, lifetime_egp')
+        .select('phone, name, card_token, points, lifetime_egp, pos_code')
         .maybeSingle();
       if (error) throw new Error('تعذر تحديث النقاط');
       if (!data) return json({ error: 'بيانات العميل اتغيرت أثناء الحفظ. أعد المحاولة.' }, 409);

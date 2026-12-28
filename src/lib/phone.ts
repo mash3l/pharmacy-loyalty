@@ -3,7 +3,14 @@
  * يعيد سلسلة فارغة إذا لم يكن الرقم صالحاً.
  */
 export function normalizeEgyptPhone(raw: string): string {
-  let digits = (raw || '').replace(/\D/g, '');
+  const localized = (raw || '').replace(/[٠-٩۰-۹]/g, (digit) => {
+    const zero = digit >= '۰' ? 0x06f0 : 0x0660;
+    return String(digit.charCodeAt(0) - zero);
+  });
+  const compact = localized.trim().replace(/[\s().-]/g, '');
+  if (!/^\+?\d+$/.test(compact)) return '';
+
+  let digits = compact.replace(/^\+/, '');
 
   if (digits.startsWith('0020')) digits = digits.slice(4);
   else if (digits.startsWith('020') && digits.length === 13) digits = digits.slice(1);

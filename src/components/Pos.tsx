@@ -28,6 +28,9 @@ type CustomerInfo = {
 type RecentCustomer = CustomerInfo & { created_at?: string };
 type UndoPurchase = { phone: string; expectedPoints: number; pointsEarned: number };
 
+const CUSTOMER_SEARCH_DEBOUNCE_MS = 280;
+const CUSTOMER_SEARCH_TIMEOUT_MS = 10_000;
+
 const emptyLine = (): Line => ({ name: '', price: '', qty: '1', is_medicine: false });
 const emptyChronic = (): ChronicLine => ({ medicine_name: '', duration_days: '30' });
 const egp = (n: number) => `${Number(n).toFixed(2)} ج`;
@@ -158,18 +161,36 @@ export default function Pos() {
     }
 
     const ctl = new AbortController();
+    let isSuperseded = false;
+    let hasTimedOut = false;
     setIsSearchingCustomer(true);
     const t = setTimeout(async () => {
+      const timeout = setTimeout(() => {
+        hasTimedOut = true;
+        ctl.abort();
+      }, CUSTOMER_SEARCH_TIMEOUT_MS);
       try {
         const res = await fetch(`/api/staff/lookup?q=${encodeURIComponent(query)}`, {
           signal: ctl.signal,
         });
-        const matches = (await res.json()) as CustomerInfo[];
-        if (ctl.signal.aborted) return;
-        if (!res.ok || !Array.isArray(matches)) {
-          setError('تعذر البحث عن العميل');
+        const result: unknown = await res.json();
+        if (isSuperseded) return;
+        if (!res.ok) {
+          setError(
+            result && typeof result === 'object' && 'error' in result &&
+              typeof result.error === 'string'
+              ? result.error
+              : 'تعذر البحث عن العميل. حاول مرة أخرى.',
+          );
+          setCustomerMatches([]);
           return;
         }
+        if (!Array.isArray(result)) {
+          setError('تعذر قراءة نتائج البحث. حاول مرة أخرى.');
+          setCustomerMatches([]);
+          return;
+        }
+        const matches = result as CustomerInfo[];
         const match = normalizedPhone
           ? matches.find((entry) => entry.phone === normalizedPhone)
           : matches.length === 1
@@ -186,14 +207,20 @@ export default function Pos() {
         }
       } catch (err: unknown) {
         const isAbort = err instanceof DOMException && err.name === 'AbortError';
-        if (!isAbort) {
+        if (!isSuperseded && hasTimedOut) {
+          setError('استغرق البحث وقتاً أطول من المتوقع. حاول مرة أخرى.');
+          setCustomerMatches([]);
+        } else if (!isSuperseded && !isAbort) {
           setError('تعذر الاتصال بالخادم أثناء البحث');
+          setCustomerMatches([]);
         }
       } finally {
-        if (!ctl.signal.aborted) setIsSearchingCustomer(false);
+        clearTimeout(timeout);
+        if (!isSuperseded) setIsSearchingCustomer(false);
       }
-    }, 280);
+    }, CUSTOMER_SEARCH_DEBOUNCE_MS);
     return () => {
+      isSuperseded = true;
       clearTimeout(t);
       ctl.abort();
     };

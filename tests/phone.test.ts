@@ -45,6 +45,14 @@ assert.deepEqual(normalizeEgyptPhoneSearch('104'), {
   variants: ['104', '20104', '0104'],
 });
 assert.equal(normalizeEgyptPhoneSearch('+20 10-4').digits, '20104');
+assert.deepEqual(normalizeEgyptPhoneSearch('0127211176'), {
+  digits: '0127211176',
+  variants: ['0127211176', '20127211176'],
+});
+assert.deepEqual(normalizeEgyptPhoneSearch('+20 12 7211 176'), {
+  digits: '20127211176',
+  variants: ['20127211176', '0127211176'],
+});
 for (const prefix of ['10', '11', '12', '15']) {
   const { variants } = normalizeEgyptPhoneSearch(prefix);
   assert.ok(variants.includes(`20${prefix}`));

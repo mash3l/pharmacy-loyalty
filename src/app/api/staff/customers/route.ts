@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/auth';
+import { buildCustomerSearchFilters } from '@/lib/customerSearch';
 import { db } from '@/lib/supabase';
 import { newCardToken } from '@/lib/api';
 import { isValidCustomerName, normalizeCustomerName } from '@/lib/customerValidation';
@@ -7,6 +8,8 @@ import { normalizeEgyptPhone } from '@/lib/phone';
 
 const RECENT_DEFAULT = 5;
 const RECENT_MAX = 20;
+const CUSTOMER_SEARCH_LIMIT = 10;
+const CUSTOMER_SEARCH_TIMEOUT_MS = 8_000;
 
 type CreateBody = {
   name?: unknown;
@@ -19,6 +22,29 @@ export async function GET(req: Request) {
   if (denied) return denied;
 
   const url = new URL(req.url);
+  const query = url.searchParams.get('q')?.trim();
+  if (query) {
+    const filters = buildCustomerSearchFilters(query);
+    if (filters.length === 0) return NextResponse.json([]);
+
+    const { data, error } = await db()
+      .from('customers')
+      .select('phone, name, card_token, points, lifetime_egp, pos_code, created_at')
+      .or(filters.join(','))
+      .order('created_at', { ascending: false })
+      .limit(CUSTOMER_SEARCH_LIMIT)
+      .abortSignal(AbortSignal.timeout(CUSTOMER_SEARCH_TIMEOUT_MS));
+
+    if (error) {
+      const timedOut = error.name === 'AbortError';
+      return NextResponse.json(
+        { error: timedOut ? 'انتهت مهلة البحث عن العميل' : 'تعذر البحث عن العملاء' },
+        { status: timedOut ? 504 : 500 },
+      );
+    }
+    return NextResponse.json(data ?? []);
+  }
+
   const recentRaw = Number(url.searchParams.get('recent') || RECENT_DEFAULT);
   const recent = Math.min(RECENT_MAX, Math.max(1, Number.isFinite(recentRaw) ? recentRaw : RECENT_DEFAULT));
 

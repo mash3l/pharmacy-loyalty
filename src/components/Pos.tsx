@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import PointsProgressChart from '@/components/PointsProgressChart';
 import { isValidCustomerName } from '@/lib/customerValidation';
 import { normalizeEgyptPhone } from '@/lib/phone';
@@ -43,6 +43,7 @@ function rewardDesc(r: Reward): string {
 
 export default function Pos() {
   const [phone, setPhone] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState({ query: '', requestId: 0 });
   const [name, setName] = useState('');
   const [posCode, setPosCode] = useState('');
   const [amount, setAmount] = useState('');
@@ -65,6 +66,10 @@ export default function Pos() {
   const [redeeming, setRedeeming] = useState<number | null>(null);
   const [undoPurchase, setUndoPurchase] = useState<UndoPurchase | null>(null);
   const [undoingPurchase, setUndoingPurchase] = useState(false);
+  const customerSearchRequest = useRef<{
+    id: number;
+    controller: AbortController | null;
+  }>({ id: 0, controller: null });
 
   const items = useMemo(
     () =>
@@ -138,19 +143,23 @@ export default function Pos() {
 
   // Search by phone or cashier code.
   useEffect(() => {
-    const query = phone.trim();
-    const digits = phone.replace(/\D/g, '');
+    const requestId = ++customerSearchRequest.current.id;
+    customerSearchRequest.current.controller?.abort();
+    customerSearchRequest.current.controller = null;
+    setIsSearchingCustomer(false);
+
+    const timeout = setTimeout(
+      () => setDebouncedSearch({ query: phone.trim(), requestId }),
+      CUSTOMER_SEARCH_DEBOUNCE_MS,
+    );
+    return () => clearTimeout(timeout);
+  }, [phone]);
+
+  useEffect(() => {
+    const { query, requestId } = debouncedSearch;
+    const digits = query.replace(/\D/g, '');
     const normalizedPhone = normalizeEgyptPhone(query);
-    const isCurrentCustomer =
-      customer?.phone === normalizedPhone ||
-      customer?.pos_code?.toLocaleLowerCase() === query.toLocaleLowerCase();
     const canSearch = query.length >= 3 || digits.length >= 4;
-    if (isCurrentCustomer) {
-      setCustomerMatches([]);
-      setIsNew(false);
-      setIsSearchingCustomer(false);
-      return;
-    }
 
     setCustomer(null);
     setCustomerMatches([]);
@@ -160,21 +169,21 @@ export default function Pos() {
       return;
     }
 
-    const ctl = new AbortController();
-    let isSuperseded = false;
+    const controller = new AbortController();
+    customerSearchRequest.current.controller = controller;
     let hasTimedOut = false;
     setIsSearchingCustomer(true);
-    const t = setTimeout(async () => {
-      const timeout = setTimeout(() => {
-        hasTimedOut = true;
-        ctl.abort();
-      }, CUSTOMER_SEARCH_TIMEOUT_MS);
+    const timeout = setTimeout(() => {
+      hasTimedOut = true;
+      controller.abort();
+    }, CUSTOMER_SEARCH_TIMEOUT_MS);
+    void (async () => {
       try {
-        const res = await fetch(`/api/staff/lookup?q=${encodeURIComponent(query)}`, {
-          signal: ctl.signal,
+        const res = await fetch(`/api/staff/customers?q=${encodeURIComponent(query)}`, {
+          signal: controller.signal,
         });
         const result: unknown = await res.json();
-        if (isSuperseded) return;
+        if (requestId !== customerSearchRequest.current.id) return;
         if (!res.ok) {
           setError(
             result && typeof result === 'object' && 'error' in result &&
@@ -207,24 +216,29 @@ export default function Pos() {
         }
       } catch (err: unknown) {
         const isAbort = err instanceof DOMException && err.name === 'AbortError';
-        if (!isSuperseded && hasTimedOut) {
+        if (requestId === customerSearchRequest.current.id && hasTimedOut) {
           setError('استغرق البحث وقتاً أطول من المتوقع. حاول مرة أخرى.');
           setCustomerMatches([]);
-        } else if (!isSuperseded && !isAbort) {
+        } else if (requestId === customerSearchRequest.current.id && !isAbort) {
           setError('تعذر الاتصال بالخادم أثناء البحث');
           setCustomerMatches([]);
         }
       } finally {
         clearTimeout(timeout);
-        if (!isSuperseded) setIsSearchingCustomer(false);
+        if (requestId === customerSearchRequest.current.id) {
+          customerSearchRequest.current.controller = null;
+          setIsSearchingCustomer(false);
+        }
       }
-    }, CUSTOMER_SEARCH_DEBOUNCE_MS);
+    })();
+
     return () => {
-      isSuperseded = true;
-      clearTimeout(t);
-      ctl.abort();
+      if (requestId === customerSearchRequest.current.id) {
+        customerSearchRequest.current.id += 1;
+      }
+      controller.abort();
     };
-  }, [customer, phone]);
+  }, [debouncedSearch]);
 
   function selectCustomer(match: CustomerInfo) {
     setCustomer({

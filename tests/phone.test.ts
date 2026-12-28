@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { isValidCustomerName, normalizeCustomerName } from '../src/lib/customerValidation';
+import { buildCustomerSearchFilters } from '../src/lib/customerSearch';
 import {
   egyptPhoneLocalForm,
   normalizeEgyptPhone,
@@ -53,6 +54,12 @@ assert.deepEqual(normalizeEgyptPhoneSearch('+20 12 7211 176'), {
   digits: '20127211176',
   variants: ['20127211176', '0127211176'],
 });
+const partialPhoneFilters = buildCustomerSearchFilters('0127211176');
+assert.ok(partialPhoneFilters.includes('phone.ilike.*0127211176*'));
+assert.ok(partialPhoneFilters.includes('phone.ilike.*20127211176*'));
+assert.ok(partialPhoneFilters.every((filter) => !filter.startsWith('phone.ilike.*+')));
+assert.ok(buildCustomerSearchFilters('منى أحمد').some((filter) => filter.startsWith('name.ilike.')));
+assert.ok(buildCustomerSearchFilters('PHARM-42').some((filter) => filter.startsWith('pos_code.ilike.')));
 for (const prefix of ['10', '11', '12', '15']) {
   const { variants } = normalizeEgyptPhoneSearch(prefix);
   assert.ok(variants.includes(`20${prefix}`));

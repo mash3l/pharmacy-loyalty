@@ -1,13 +1,9 @@
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/auth';
+import { buildCustomerSearchFilters } from '@/lib/customerSearch';
 import { db } from '@/lib/supabase';
-import { normalizeEgyptPhoneSearch } from '@/lib/phone';
 
 const LOOKUP_TIMEOUT_MS = 8_000;
-
-function escapeFilterValue(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
 
 export async function GET(req: Request) {
   const denied = await guard();
@@ -16,17 +12,7 @@ export async function GET(req: Request) {
   const q = (new URL(req.url).searchParams.get('q') || '').trim();
   if (!q) return NextResponse.json([]);
 
-  const { variants } = normalizeEgyptPhoneSearch(q);
-  const searchText = q.replace(/[,*()]/g, ' ').trim();
-  const filters = [
-    ...(searchText
-      ? [
-          `name.ilike.${escapeFilterValue(`*${searchText}*`)}`,
-          `pos_code.ilike.${escapeFilterValue(`*${searchText}*`)}`,
-        ]
-      : []),
-    ...variants.map((variant) => `phone.ilike.*${variant}*`),
-  ];
+  const filters = buildCustomerSearchFilters(q);
   if (!filters.length) return NextResponse.json([]);
 
   const { data, error } = await db()

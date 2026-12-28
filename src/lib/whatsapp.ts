@@ -1,12 +1,29 @@
-/** روابط ورسائل واتساب عربية + إشعار webhook اختياري. */
-
 import { normalizeEgyptPhone } from './phone';
 
 export type RewardHint = { name_ar: string; points_cost: number };
 
-export function appBaseUrl() {
-  const raw = process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-  return raw.replace(/\/$/, '');
+function readConfiguredAppBaseUrl(): string | null {
+  const configuredUrl = process.env.APP_URL?.trim() || process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (!configuredUrl) return null;
+
+  const parsedUrl = new URL(configuredUrl);
+  if (
+    !['http:', 'https:'].includes(parsedUrl.protocol) ||
+    parsedUrl.username ||
+    parsedUrl.password ||
+    parsedUrl.search ||
+    parsedUrl.hash
+  ) {
+    throw new Error('APP_URL or NEXT_PUBLIC_APP_URL must be a public HTTP(S) base URL');
+  }
+  const path = parsedUrl.pathname.replace(/\/+$/, '');
+  return `${parsedUrl.origin}${path}`;
+}
+
+export function appBaseUrl(): string {
+  const baseUrl = readConfiguredAppBaseUrl();
+  if (!baseUrl) throw new Error('APP_URL or NEXT_PUBLIC_APP_URL must be configured');
+  return baseUrl;
 }
 
 export function cardUrl(token: string) {
@@ -93,18 +110,60 @@ export type WhatsAppEvent =
       url: string;
     };
 
-/** يرسل للـ webhook لو WHATSAPP_WEBHOOK_URL مضبوط — لا يرمي خطأ للواجهة. */
-export async function notifyWhatsAppWebhook(event: WhatsAppEvent): Promise<boolean> {
-  const endpoint = process.env.WHATSAPP_WEBHOOK_URL;
-  if (!endpoint) return false;
+function webhookLogTarget(endpoint: string | undefined): string | null {
+  if (!endpoint) return null;
+  try {
+    return new URL(endpoint).origin;
+  } catch {
+    return 'invalid-url';
+  }
+}
+
+export async function postWhatsAppWebhook(
+  eventType: string,
+  payload: Record<string, unknown>,
+  baseUrl: string | null,
+): Promise<boolean> {
+  const endpoint = process.env.WHATSAPP_WEBHOOK_URL?.trim();
+  const target = webhookLogTarget(endpoint);
+  console.info('[whatsapp] webhook delivery', { eventType, baseUrl, target });
+  if (!endpoint) {
+    console.warn('[whatsapp] WHATSAPP_WEBHOOK_URL is not configured', { eventType, baseUrl });
+    return false;
+  }
+
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...event, at: new Date().toISOString() }),
+      body: JSON.stringify(payload),
     });
+    if (!res.ok) {
+      console.error('[whatsapp] webhook returned an error', {
+        eventType,
+        baseUrl,
+        target,
+        status: res.status,
+      });
+    }
     return res.ok;
   } catch {
+    console.error('[whatsapp] webhook request failed', { eventType, baseUrl, target });
     return false;
   }
+}
+
+export async function notifyWhatsAppWebhook(event: WhatsAppEvent): Promise<boolean> {
+  let baseUrl: string | null;
+  try {
+    baseUrl = readConfiguredAppBaseUrl();
+  } catch {
+    baseUrl = null;
+    console.warn('[whatsapp] APP_URL configuration is invalid', { eventType: event.type });
+  }
+  return postWhatsAppWebhook(
+    event.type,
+    { ...event, at: new Date().toISOString() },
+    baseUrl,
+  );
 }

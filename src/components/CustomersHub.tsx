@@ -27,6 +27,7 @@ type Props = {
   rewards: CampaignReward[];
   templates: MessageTemplate[];
   refills: ChronicRefillRow[];
+  publicBaseUrl: string;
 };
 
 const SEGMENTS: CampaignSegment[] = ['all', 'ready', 'almost', 'sleeping', 'vip'];
@@ -56,6 +57,7 @@ export default function CustomersHub({
   rewards,
   templates: initialTemplates,
   refills,
+  publicBaseUrl,
 }: Props) {
   // State
   const [customers, setCustomers] = useState(initialCustomers);
@@ -109,7 +111,7 @@ export default function CustomersHub({
   const stats = computeHubStats(customers, rewards);
   const previewCustomer = selectedRecipients[0] ?? filteredCustomers[0] ?? null;
   const previewMessage = previewCustomer
-    ? renderTemplateMessage(draftBody, previewCustomer)
+    ? renderTemplateMessage(draftBody, previewCustomer, publicBaseUrl)
     : draftBody;
   const selectedTemplate = templates.find((t) => t.id === selectedTemplateId) ?? null;
   const isEditingExisting = selectedTemplate !== null;
@@ -254,7 +256,7 @@ export default function CustomersHub({
       setError('لا يوجد عملاء في الفلتر الحالي للتصدير');
       return;
     }
-    const csv = buildCustomersCsv(filteredCustomers, draftBody);
+    const csv = buildCustomersCsv(filteredCustomers, draftBody, publicBaseUrl);
     downloadCsvFile(`customers-${segment}.csv`, csv);
     setStatusMsg(`تم تصدير ${filteredCustomers.length} عميلاً.`);
   }
@@ -465,7 +467,7 @@ export default function CustomersHub({
       }
 
       const customer = queue[i];
-      const message = renderTemplateMessage(draftBody, customer);
+      const message = renderTemplateMessage(draftBody, customer, publicBaseUrl);
       setBulkProgress(`جارٍ الإرسال ${i + 1} من ${total}…`);
 
       try {
@@ -723,7 +725,7 @@ export default function CustomersHub({
             </thead>
             <tbody>
               {filteredCustomers.map((c) => {
-                const message = renderTemplateMessage(draftBody, c);
+                const message = renderTemplateMessage(draftBody, c, publicBaseUrl);
                 const waUrl = buildWhatsAppUrl(c.phone, message);
                 const isSent = Boolean(sentPhones[c.phone]);
                 const optedOut = isOptedOut(c);

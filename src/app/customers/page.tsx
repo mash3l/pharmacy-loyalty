@@ -13,6 +13,7 @@ import type {
   CampaignReward,
   MessageTemplate,
 } from '@/lib/customerCampaigns';
+import { appBaseUrl } from '@/lib/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -103,6 +104,7 @@ export default async function CustomersPage() {
             rewards={rewards}
             templates={templates}
             refills={refillRows}
+            publicBaseUrl={appBaseUrl()}
           />
         )}
       </div>

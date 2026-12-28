@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { isStaff } from '@/lib/auth';
 import { normalizeEgyptPhone } from '@/lib/phone';
+import { appBaseUrl, postWhatsAppWebhook } from '@/lib/whatsapp';
 
 const WEBHOOK_MISSING_AR =
   'لتفعيل الإرسال الجماعي التلقائي، أضف رابط بوت الواتساب في WHATSAPP_WEBHOOK_URL داخل .env.local (أو استخدم زر تصدير الإكسيل).';
@@ -39,35 +40,19 @@ function readRecipients(body: SendBody): CampaignRecipient[] | null {
   return [{ phone, message }];
 }
 
-async function postToWebhook(
-  endpoint: string,
-  recipient: CampaignRecipient,
-): Promise<boolean> {
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        type: 'campaign',
-        phone: recipient.phone,
-        text: recipient.message,
-        url: `https://wa.me/${recipient.phone}?text=${encodeURIComponent(recipient.message)}`,
-        at: new Date().toISOString(),
-      }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 export async function POST(req: Request) {
   if (!(await isStaff())) {
     return NextResponse.json({ error: 'غير مصرح' }, { status: 401 });
   }
 
+  const baseUrl = appBaseUrl();
   const webhook = process.env.WHATSAPP_WEBHOOK_URL?.trim();
   if (!webhook) {
+    console.warn('[whatsapp] webhook delivery is not configured', {
+      eventType: 'campaign',
+      baseUrl,
+      target: null,
+    });
     return NextResponse.json({ error: WEBHOOK_MISSING_AR }, { status: 400 });
   }
 
@@ -96,7 +81,17 @@ export async function POST(req: Request) {
 
   let sent = 0;
   for (const recipient of recipients) {
-    const ok = await postToWebhook(webhook, recipient);
+    const ok = await postWhatsAppWebhook(
+      'campaign',
+      {
+        type: 'campaign',
+        phone: recipient.phone,
+        text: recipient.message,
+        url: `https://wa.me/${recipient.phone}?text=${encodeURIComponent(recipient.message)}`,
+        at: new Date().toISOString(),
+      },
+      baseUrl,
+    );
     if (!ok) {
       return NextResponse.json(
         {

@@ -4,9 +4,10 @@
 
 ## التشغيل
 1. Supabase → SQL Editor → الصق `supabase/schema.sql` ونفّذه (آمن لو اتشغّل أكتر من مرة).
-2. `.env.local` فيه القيم (اتولّد `STAFF_PASSWORD` تلقائياً). لو بتبدأ من الصفر انسخ `.env.example`.
-3. `npm install` ثم `npm run dev` وافتح http://localhost:3000
-4. `npm test` يشغّل اختبارات محرك الخصومات.
+2. انسخ `.env.example` إلى `.env.local` واضبط `APP_URL` أو `NEXT_PUBLIC_APP_URL` على رابط التطبيق العام، و`WHATSAPP_WEBHOOK_URL` على endpoint بوت واتساب. لا تضع رابطاً محلياً في إعدادات الإنتاج.
+3. اضبط بقية قيم `.env.local` (بما فيها `STAFF_PASSWORD`). لو بتبدأ من الصفر انسخ `.env.example`.
+4. `npm install` ثم `npm run dev` وافتح http://localhost:3000
+5. `npm test` يشغّل اختبارات محرك الخصومات.
 
 ## قواعد الخصم (صفحة "قواعد الخصم")
 - **شرائح تدريجية:** كل شريحة نسبتها على الجزء اللي جواها فقط (أول 200 ج بنسبة، اللي بعدها بنسبة أعلى...).

@@ -1,5 +1,4 @@
 import { normalizeEgyptPhone } from './phone';
-import { appBaseUrl, cardUrl } from './whatsapp';
 
 export const SLEEPING_DAYS_THRESHOLD = 30;
 export const VIP_MIN_SPENT_EGP = 1000;
@@ -153,7 +152,7 @@ export function computeHubStats(
 export function renderTemplateMessage(
   body: string,
   customer: CampaignCustomer,
-  baseUrl = appBaseUrl(),
+  baseUrl: string,
 ): string {
   const link = customer.card_token
     ? `${baseUrl.replace(/\/$/, '')}/card/${encodeURIComponent(customer.card_token)}`
@@ -185,11 +184,13 @@ function csvEscape(value: string): string {
 export function buildCustomersCsv(
   customers: CampaignCustomer[],
   messageBody: string,
-  baseUrl = appBaseUrl(),
+  baseUrl: string,
 ): string {
   const header = ['الاسم', 'الموبايل', 'النقاط', 'إجمالي المشتريات', 'رابط الكارت', 'الرسالة'];
   const rows = customers.map((c) => {
-    const link = c.card_token ? cardUrl(c.card_token) : '';
+    const link = c.card_token
+      ? `${baseUrl.replace(/\/+$/, '')}/card/${encodeURIComponent(c.card_token)}`
+      : '';
     const message = renderTemplateMessage(messageBody, c, baseUrl);
     return [
       c.name ?? '',

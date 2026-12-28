@@ -9,6 +9,7 @@ import {
   type CampaignCustomer,
   type CampaignReward,
 } from '../src/lib/customerCampaigns';
+import { appBaseUrl, cardUrl } from '../src/lib/whatsapp';
 
 const rewards: CampaignReward[] = [
   { id: 1, name_ar: 'توصيل', points_cost: 50, active: true },
@@ -16,6 +17,22 @@ const rewards: CampaignReward[] = [
 ];
 
 const now = new Date('2026-06-01T12:00:00.000Z');
+const previousAppUrl = process.env.APP_URL;
+const previousPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+process.env.APP_URL = 'https://loyalty.pharmacy.example///';
+assert.equal(appBaseUrl(), 'https://loyalty.pharmacy.example');
+assert.equal(cardUrl('token-123'), 'https://loyalty.pharmacy.example/card/token-123');
+process.env.APP_URL = 'https://loyalty.pharmacy.example/pharmacy///';
+assert.equal(appBaseUrl(), 'https://loyalty.pharmacy.example/pharmacy');
+process.env.APP_URL = 'https://loyalty.pharmacy.example/?token=private';
+assert.throws(() => appBaseUrl());
+delete process.env.APP_URL;
+process.env.NEXT_PUBLIC_APP_URL = 'https://public.pharmacy.test/';
+assert.equal(appBaseUrl(), 'https://public.pharmacy.test');
+if (previousAppUrl === undefined) delete process.env.APP_URL;
+else process.env.APP_URL = previousAppUrl;
+if (previousPublicAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+else process.env.NEXT_PUBLIC_APP_URL = previousPublicAppUrl;
 
 const customers: CampaignCustomer[] = [
   {

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { isValidCustomerName, normalizeCustomerName } from '../src/lib/customerValidation';
-import { egyptPhoneLocalForm, normalizeEgyptPhone, normalizePhone } from '../src/lib/phone';
+import {
+  egyptPhoneLocalForm,
+  normalizeEgyptPhone,
+  normalizeEgyptPhoneSearch,
+  normalizePhone,
+} from '../src/lib/phone';
 
 assert.equal(normalizeEgyptPhone('01012345678'), '201012345678');
 assert.equal(normalizeEgyptPhone('201012345678'), '201012345678');
@@ -14,6 +19,37 @@ assert.equal(normalizeEgyptPhone('+ +201012345678'), '');
 assert.equal(normalizePhone('01012345678'), '201012345678');
 assert.equal(normalizePhone('xx'), null);
 assert.equal(egyptPhoneLocalForm('201012345678'), '01012345678');
+assert.deepEqual(normalizeEgyptPhoneSearch('0104'), {
+  digits: '0104',
+  variants: ['0104', '20104'],
+});
+assert.deepEqual(normalizeEgyptPhoneSearch('20104'), {
+  digits: '20104',
+  variants: ['20104', '0104'],
+});
+assert.deepEqual(normalizeEgyptPhoneSearch('+20104'), {
+  digits: '20104',
+  variants: ['20104', '0104'],
+});
+const localSearch = normalizeEgyptPhoneSearch('01012345678').variants.sort();
+const internationalSearch = normalizeEgyptPhoneSearch('201012345678').variants.sort();
+const plusSearch = normalizeEgyptPhoneSearch('+201012345678').variants.sort();
+assert.deepEqual(localSearch, internationalSearch);
+assert.deepEqual(localSearch, plusSearch);
+assert.deepEqual(normalizeEgyptPhoneSearch('0020104'), {
+  digits: '0020104',
+  variants: ['0020104', '20104', '0104'],
+});
+assert.deepEqual(normalizeEgyptPhoneSearch('104'), {
+  digits: '104',
+  variants: ['104', '20104', '0104'],
+});
+assert.equal(normalizeEgyptPhoneSearch('+20 10-4').digits, '20104');
+for (const prefix of ['10', '11', '12', '15']) {
+  const { variants } = normalizeEgyptPhoneSearch(prefix);
+  assert.ok(variants.includes(`20${prefix}`));
+  assert.ok(variants.includes(`0${prefix}`));
+}
 assert.equal(normalizeCustomerName('  منى   أحمد  '), 'منى أحمد');
 assert.equal(isValidCustomerName('منى أحمد'), true);
 assert.equal(isValidCustomerName('منى عبد الله'), true);
